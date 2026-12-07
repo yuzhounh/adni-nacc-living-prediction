@@ -8,6 +8,11 @@ import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.collections import Collection, PathCollection
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+from matplotlib.transforms import Bbox
+from matplotlib.ticker import AutoLocator, MaxNLocator
 
 
 PALETTE = {
@@ -26,14 +31,15 @@ PALETTE = {
 
 def _setup_style() -> None:
     plt.rcParams.update({
-        "font.family": "DejaVu Sans",
-        "font.size": 9.5,
-        "axes.titlesize": 10.5,
+        "font.family": ["Arial", "DejaVu Sans"],
+        "pdf.fonttype": 42,
+        "font.size": 8,
+        "axes.titlesize": 8.5,
         "axes.titleweight": "bold",
-        "axes.labelsize": 9.5,
-        "xtick.labelsize": 8.5,
-        "ytick.labelsize": 8.5,
-        "legend.fontsize": 8.0,
+        "axes.labelsize": 8,
+        "xtick.labelsize": 7,
+        "ytick.labelsize": 7,
+        "legend.fontsize": 7.5,
         "axes.spines.top": False,
         "axes.spines.right": False,
         "axes.grid": True,
@@ -43,9 +49,70 @@ def _setup_style() -> None:
     })
 
 
-def _save(fig: plt.Figure, out_dir: str, stem: str) -> None:
-    fig.savefig(os.path.join(out_dir, f"{stem}.pdf"), bbox_inches="tight")
-    fig.savefig(os.path.join(out_dir, f"{stem}.png"), dpi=300, bbox_inches="tight")
+REFERENCE_WIDTHS_MM = {
+    "fig1_fixed_vs_rolling_calibration": (274.334, 160.0),
+    "fig2_adni_multimodal_pipeline_shift": (340.441, 160.0),
+    "fig3_nacc_uds_switch_crosswalk": (276.807, 160.0),
+    "figS1_trajectory_b_learning_curves": (353.016, 160.0),
+    "figS2_continuous_rolling_calibration": (314.133, 160.0),
+    "figS3_adni_real_snapshot_fidelity": (307.368, 160.0),
+}
+
+
+def _save(fig: plt.Figure, out_dir: str, stem: str, *, row_pad: float | None = None) -> None:
+    # Export at the manuscript text width. Preserve the visible stroke and marker
+    # dimensions from the preceding manuscript, whose source widths differed.
+    width_mm = 160.
+    old_width_mm, old_placed_mm = REFERENCE_WIDTHS_MM[stem]
+    ink_scale = old_placed_mm / old_width_mm
+    seen = set()
+    for artist in fig.findobj():
+        if id(artist) in seen:
+            continue
+        seen.add(id(artist))
+        if isinstance(artist, Line2D):
+            artist.set_linewidth(artist.get_linewidth() * ink_scale)
+            artist.set_markersize(artist.get_markersize() * ink_scale)
+            artist.set_markeredgewidth(artist.get_markeredgewidth() * ink_scale)
+        elif isinstance(artist, Collection):
+            artist.set_linewidths(artist.get_linewidths() * ink_scale)
+            if isinstance(artist, PathCollection):
+                artist.set_sizes(artist.get_sizes() * ink_scale ** 2)
+        elif isinstance(artist, Patch):
+            artist.set_linewidth(artist.get_linewidth() * ink_scale)
+
+    for ax in fig.axes:
+        ax.tick_params(axis="both", labelsize=7)
+        if "year" in ax.get_xlabel().lower() and isinstance(ax.xaxis.get_major_locator(), AutoLocator):
+            ax.xaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
+        ax.xaxis.label.set_fontsize(8)
+        ax.yaxis.label.set_fontsize(8)
+        ax.title.set_fontsize(8.5)
+    for legend in [*fig.legends, *(ax.get_legend() for ax in fig.axes if ax.get_legend())]:
+        for label in legend.get_texts():
+            label.set_fontsize(7.5)
+    for legend in fig.legends:
+        legend.set_bbox_to_anchor(None)
+        legend.set_loc("outside lower center")
+
+    fig.set_size_inches(width_mm / 25.4, fig.get_figheight())
+    fig.set_layout_engine("constrained")
+    if row_pad is not None:
+        fig.get_layout_engine().set(h_pad=row_pad, hspace=0.065)
+    elif stem == "fig3_nacc_uds_switch_crosswalk":
+        fig.get_layout_engine().set(h_pad=0.08, hspace=0.057)
+    # Add a small top margin without redistributing the calibrated row gaps.
+    bbox = None
+    if row_pad is not None:
+        fig.canvas.draw()
+        fig.set_layout_engine(None)
+        bbox = Bbox.from_bounds(0, 0, fig.get_figwidth(), fig.get_figheight() + 0.035)
+    if stem in PANEL_CLEARANCE_FIGURES:
+        from panel_clearances import apply_panel_clearances
+        apply_panel_clearances(fig)
+        bbox = None
+    fig.savefig(os.path.join(out_dir, f"{stem}.pdf"), bbox_inches=bbox)
+    fig.savefig(os.path.join(out_dir, f"{stem}.png"), dpi=300, bbox_inches=bbox)
     plt.close(fig)
 
 
@@ -54,12 +121,12 @@ def make_fig1(res_dir: str, fig_dir: str) -> None:
     df_a = pd.read_csv(os.path.join(res_dir, "trajectory_a_calendar_cutoff.csv"))
     df_r = pd.read_csv(os.path.join(res_dir, "rolling_prospective_recalibration.csv"))
 
-    fig, axes = plt.subplots(2, 2, figsize=(11.5, 7.8))
+    fig, axes = plt.subplots(2, 2, figsize=(6.3, 5.9), subplot_kw={"box_aspect": 4 / 5})
     specs = [
-        ("ADNI_T1_mci_dem_24m", "A. ADNI 24m MCI-to-Dementia (Calibration E/O)", "oe_ratio"),
-        ("ADNI_T2_mci_dem_36m", "B. ADNI 36m MCI-to-Dementia (Calibration E/O)", "oe_ratio"),
-        ("NACC_T1_mci_dem_24m", "C. NACC 24m MCI-to-Dementia (Calibration E/O)", "oe_ratio"),
-        ("NACC_T3_cn_imp_36m", "D. NACC 36m Normal-to-MCI/Dementia (Calibration E/O)", "oe_ratio"),
+        ("ADNI_T1_mci_dem_24m", "A. ADNI MCI to dementia (24 months)", "oe_ratio"),
+        ("ADNI_T2_mci_dem_36m", "B. ADNI MCI to dementia (36 months)", "oe_ratio"),
+        ("NACC_T1_mci_dem_24m", "C. NACC MCI to dementia (24 months)", "oe_ratio"),
+        ("NACC_T3_cn_imp_36m", "D. NACC CN to MCI/dementia (36 months)", "oe_ratio"),
     ]
     for ax, (tid, title, metric) in zip(axes.flat, specs):
         sub_a = df_a[(df_a["task_id"] == tid) & (df_a["model_family"] == "linear_l2")].copy()
@@ -101,13 +168,12 @@ def make_fig1(res_dir: str, fig_dir: str) -> None:
                     bbox=dict(facecolor="white", edgecolor="none", alpha=0.75, pad=1.0))
 
         ax.set_title(title)
-        ax.set_xlabel("Calendar Cutoff / Prospective Deployment Year")
+        ax.set_xlabel("Cutoff or deployment year")
         ax.set_ylabel("Expected / Observed Risk Ratio (E/O)")
 
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=3, frameon=True, bbox_to_anchor=(0.5, -0.02))
-    fig.tight_layout(rect=[0, 0.05, 1, 1])
-    _save(fig, fig_dir, "fig1_fixed_vs_rolling_calibration")
+    fig.legend(handles, labels, loc="lower center", ncol=3, frameon=True, labelspacing=0.75, bbox_to_anchor=(0.5, -0.02))
+    _save(fig, fig_dir, "fig1_fixed_vs_rolling_calibration", row_pad=0.068)
 
 
 def make_fig2(res_dir: str, fig_dir: str) -> None:
@@ -115,7 +181,11 @@ def make_fig2(res_dir: str, fig_dir: str) -> None:
     mm = pd.read_csv(os.path.join(res_dir, "adni_multimodal_pipeline_shift.csv"))
     lin = mm[mm["model_family"] == "linear_l2"]
 
-    fig, axes = plt.subplots(1, 3, figsize=(13.5, 4.4))
+    fig, panels = plt.subplot_mosaic(
+        [["A", "B"], ["C", "C"]],
+        figsize=(6.3, 5.3), subplot_kw={"box_aspect": 4 / 5},
+    )
+    axes = [panels[key] for key in ("A", "B", "C")]
 
     # Panel A: Prospective ADNI1 -> GO/2/3/4 and ADNI1/GO/2 -> ADNI3/4 E/O anchoring on 24m MCI->Dem
     ax = axes[0]
@@ -138,7 +208,8 @@ def make_fig2(res_dir: str, fig_dir: str) -> None:
     ax.set_xticks(x)
     ax.set_xticklabels(f_labels)
     ax.set_ylabel("Prospective E/O Risk Ratio (24m MCI->Dem)")
-    ax.set_ylim(0, max(np.nanmax(v2) + 0.45, 2.8))
+    # Reserve headroom for the legend and the labels above the tallest bars.
+    ax.set_ylim(0, max(1.42 * np.nanmax(v1 + v2), 2.8))
     ax.set_title("A. Structural MRI Calibration Anchoring")
     ax.legend(frameon=True, loc="upper right")
 
@@ -160,6 +231,7 @@ def make_fig2(res_dir: str, fig_dir: str) -> None:
             ax.text(i, yp - 0.015, f"{yp:.3f}", ha="center", fontsize=7.5, color=PALETTE["crimson"])
     ax.set_xticks(xm)
     ax.set_xticklabels(m_labels)
+    ax.set_xlim(-0.42, xm[-1] + 0.23)
     ax.set_ylim(0.78, 0.95)
     ax.set_ylabel("36m MCI-to-Dementia AUROC")
     ax.set_title("B. Molecular Era (ADNIGO/2 -> ADNI3/4)")
@@ -184,7 +256,6 @@ def make_fig2(res_dir: str, fig_dir: str) -> None:
     ax.set_ylabel("24m CDR-SB MAE (Lower is Better)")
     ax.set_title("C. Modern ADNI3/4 (Tau PET & Plasma)")
 
-    fig.tight_layout()
     _save(fig, fig_dir, "fig2_adni_multimodal_pipeline_shift")
 
 
@@ -203,12 +274,12 @@ def make_fig3(res_dir: str, fig_dir: str) -> None:
     x = np.arange(len(f_order))
     w = 0.36
 
-    fig, axes = plt.subplots(2, 2, figsize=(11.5, 7.6))
+    fig, axes = plt.subplots(2, 2, figsize=(6.3, 5.6), subplot_kw={"box_aspect": 4 / 5})
     panels = [
-        (axes[0, 0], "NACC_T1_mci_dem_24m", "brier", "A. NACC 24m MCI->Dem: Brier Score (UDS1/2 -> UDS3)", "Brier Score (Lower is Better)"),
-        (axes[0, 1], "NACC_T1_mci_dem_24m", "oe_ratio", "B. NACC 24m MCI->Dem: Calibration E/O (UDS1/2 -> UDS3)", "Expected / Observed Ratio (E/O)"),
-        (axes[1, 0], "NACC_T2_mci_dem_36m", "brier", "C. NACC 36m MCI->Dem: Brier Score (UDS1/2 -> UDS3)", "Brier Score (Lower is Better)"),
-        (axes[1, 1], "NACC_T4_cdrsb_24m", "mae", "D. NACC 24m CDR-SB: MAE (n=9,312 UDS3 Test)", "MAE (CDR-SB Points, Lower is Better)"),
+        (axes[0, 0], "NACC_T1_mci_dem_24m", "brier", "A. NACC 24-month dementia: Brier score", "Brier Score (Lower is Better)"),
+        (axes[0, 1], "NACC_T1_mci_dem_24m", "oe_ratio", "B. NACC 24-month dementia: E/O", "Expected / Observed Ratio (E/O)"),
+        (axes[1, 0], "NACC_T2_mci_dem_36m", "brier", "C. NACC 36-month dementia: Brier score", "Brier Score (Lower is Better)"),
+        (axes[1, 1], "NACC_T4_cdrsb_24m", "mae", "D. NACC 24-month CDR-SB: MAE\n(n = 9,312, UDS 3 test)", "MAE (CDR-SB Points, Lower is Better)"),
     ]
 
     for ax, tid, mcol, title, ylabel in panels:
@@ -230,12 +301,19 @@ def make_fig3(res_dir: str, fig_dir: str) -> None:
         else:
             ax.set_ylim(0.80, max(np.nanmax(v_lin + v_hgb) + 0.08, 1.25))
 
-        for bars in (b1, b2):
-            for bar in bars:
-                h = bar.get_height()
-                if np.isfinite(h):
-                    ax.text(bar.get_x() + bar.get_width() / 2, h + (ax.get_ylim()[1] - ax.get_ylim()[0]) * 0.015,
-                            f"{h:.4f}" if mcol == "brier" else f"{h:.3f}", ha="center", va="bottom", fontsize=7.3,
+        lower, upper = ax.get_ylim()
+        label_gap = (upper - lower) * 0.075
+        label_pad = (upper - lower) * 0.015
+        for left, right in zip(b1, b2):
+            heights = [left.get_height(), right.get_height()]
+            offsets = [label_pad, label_pad]
+            if all(np.isfinite(heights)):
+                higher = int(heights[1] > heights[0])
+                offsets[higher] += max(0, label_gap - abs(heights[0] - heights[1]))
+            for bar, height, offset in zip((left, right), heights, offsets):
+                if np.isfinite(height):
+                    value = f"{height:.4f}" if mcol == "brier" else f"{height:.3f}"
+                    ax.text(bar.get_x(), height + offset, value, ha="left", va="bottom", fontsize=7,
                             bbox=dict(facecolor="white", edgecolor="none", alpha=0.82, pad=0.6))
 
         ax.set_xticks(x)
@@ -245,7 +323,6 @@ def make_fig3(res_dir: str, fig_dir: str) -> None:
 
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=2, frameon=True, bbox_to_anchor=(0.5, -0.01))
-    fig.tight_layout(rect=[0, 0.04, 1, 1])
     _save(fig, fig_dir, "fig3_nacc_uds_switch_crosswalk")
 
 
@@ -263,7 +340,7 @@ def make_supp_figures(res_dir: str, fig_dir: str) -> None:
         ("NACC_T3_cn_imp_36m", "NACC 36m CN->Imp", "brier", "Brier"),
         ("NACC_T4_cdrsb_24m", "NACC 24m CDR-SB", "mae", "MAE"),
     ]
-    fig, axes = plt.subplots(2, 4, figsize=(14.0, 6.4))
+    fig, axes = plt.subplots(3, 3, figsize=(6.3, 5.65), subplot_kw={"box_aspect": 4 / 5})
     for ax, (tid, title, mcol, ylbl) in zip(axes.flat, tasks_ord):
         sub = df_b[df_b["task_id"] == tid]
         for fam, col, lbl in [("linear_l2", PALETTE["navy"], "Linear L2"), ("hgb", PALETTE["coral"], "HGB")]:
@@ -277,18 +354,20 @@ def make_supp_figures(res_dir: str, fig_dir: str) -> None:
         if len(use_ticks) > 5:
             use_ticks = use_ticks[::2]
         ax.set_xticks(use_ticks)
-        ax.set_xticklabels([f"{t:,}" if t >= 1000 else str(t) for t in use_ticks], fontsize=8.0)
+        ax.set_xticklabels([f"{t / 1000:g}k" if t >= 1000 else str(t) for t in use_ticks], fontsize=8.0)
         ax.set_title(title)
-        ax.set_xlabel("Chronological Train N (log)")
+        ax.set_xlabel("Training N (log)")
         ax.set_ylabel(ylbl)
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=2, frameon=True, bbox_to_anchor=(0.5, -0.02))
-    fig.tight_layout(rect=[0, 0.04, 1, 1])
+    cell = axes[-1, -1]
+    cell.set_axis_off()
+    cell.legend(handles, labels, loc="center left", borderaxespad=0,
+                frameon=True, edgecolor="#cccccc")
     _save(fig, fig_dir, "figS1_trajectory_b_learning_curves")
 
     # Fig S2: Continuous rolling prospective MAE & Mean Bias
     df_r = pd.read_csv(os.path.join(res_dir, "rolling_prospective_recalibration.csv"))
-    fig, axes = plt.subplots(2, 3, figsize=(13.0, 6.8))
+    fig, axes = plt.subplots(2, 3, figsize=(6.3, 4.9), subplot_kw={"box_aspect": 4 / 5})
     ctasks = [
         ("ADNI_T3_cdrsb_24m", "ADNI 24m CDR-SB"),
         ("ADNI_T4_faq_24m", "ADNI 24m FAQ"),
@@ -313,12 +392,11 @@ def make_supp_figures(res_dir: str, fig_dir: str) -> None:
             ax.set_ylabel(ylbl)
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=3, frameon=True, bbox_to_anchor=(0.5, -0.02))
-    fig.tight_layout(rect=[0, 0.04, 1, 1])
     _save(fig, fig_dir, "figS2_continuous_rolling_calibration")
 
     # Fig S3: ADNI Route A Real Snapshot Fidelity Audit
     fid = pd.read_csv(os.path.join(res_dir, "adni_real_snapshot_fidelity.csv"))
-    fig, axes = plt.subplots(1, 3, figsize=(12.2, 3.8))
+    fig, axes = plt.subplots(1, 3, figsize=(6.3, 3.4), subplot_kw={"box_aspect": 4 / 5})
     specs = [
         ("ADNI_T1_mci_dem_24m", "brier", "A. 24m MCI->Dem (Brier)"),
         ("ADNI_T2_mci_dem_36m", "brier", "B. 36m MCI->Dem (Brier)"),
@@ -335,15 +413,16 @@ def make_supp_figures(res_dir: str, fig_dir: str) -> None:
         for bars in (b1, b2):
             for bar in bars:
                 h = bar.get_height()
-                ax.text(bar.get_x() + bar.get_width() / 2, h + h * 0.015, f"{h:.4f}", ha="center", va="bottom", fontsize=7.5)
+                ax.annotate(f"{h:.4f}", (bar.get_x() + bar.get_width() / 2, h),
+                            xytext=(0, 1.8), textcoords="offset points",
+                            ha="center", va="bottom", fontsize=7, rotation=90)
         ax.set_xticks(x)
         ax.set_xticklabels(["Linear L2", "HGB"])
-        ax.set_ylim(0, max(r23 + t25) * 1.18)
-        ax.set_title(title)
+        ax.set_ylim(0, max(r23 + t25) * 1.42)
+        ax.set_title(title.replace(" (", "\n(", 1))
         ax.set_ylabel(mcol.upper())
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=2, frameon=True, bbox_to_anchor=(0.5, -0.04))
-    fig.tight_layout(rect=[0, 0.06, 1, 1])
     _save(fig, fig_dir, "figS3_adni_real_snapshot_fidelity")
 
 
@@ -359,6 +438,16 @@ def main() -> None:
     make_fig3(args.res_dir, args.fig_dir)
     make_supp_figures(args.res_dir, args.fig_dir)
     print(f"Generated 6 prediction figures in {args.fig_dir}")
+
+
+PANEL_CLEARANCE_FIGURES = {
+    'fig1_fixed_vs_rolling_calibration',
+    'fig2_adni_multimodal_pipeline_shift',
+    'fig3_nacc_uds_switch_crosswalk',
+    'figS1_trajectory_b_learning_curves',
+    'figS2_continuous_rolling_calibration',
+    'figS3_adni_real_snapshot_fidelity',
+}
 
 
 if __name__ == "__main__":

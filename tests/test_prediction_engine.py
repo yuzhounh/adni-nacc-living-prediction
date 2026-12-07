@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
+import pandas as pd
 
+from build_prediction_cohorts import FAQ_ITEMS_NACC, build_nacc_tasks
 from prediction_engine import (
     apply_intercept_recalibration,
     apply_monsell_moca_to_mmse,
@@ -75,11 +78,53 @@ def test_monsell_lookup():
     assert eq[0] == 6 and eq[1] == 21 and eq[2] == 26 and eq[3] == 29 and eq[4] == 30 and np.isnan(eq[5])
 
 
+def test_nacc_prediction_separates_first_visit_from_two_year_outcome():
+    visits = pd.DataFrame({
+        "NACCID": ["missing", "missing", "no_first", "no_first"],
+        "NACCVNUM": [2, 1, 3, 2],
+        "VISITDATE": ["2020-01-01", "2018-01-01", "2020-01-01", "2018-01-01"],
+        "FORMVER": [4, 3, 4, 3],
+        "NACCAGE": [72, 70, 72, 70],
+        "NACCSEX": 1,
+        "EDUC": 16,
+        "NACCNE4S": 0,
+        "NACCUDSD": [4, 3, 4, 3],
+        "CDRSUM": [5, np.nan, 5, 1],
+        "NACCGDS": 2,
+        "TRAILA": 35,
+        "TRAILB": 85,
+        "ANIMALS": 17,
+        "VEG": 12,
+        "NACCMMSE": [np.nan, 25, np.nan, 25],
+        "NACCMOCA": [22, np.nan, 22, np.nan],
+        "MEMUNITS": 8,
+        "CRAFTDRE": 12,
+        **{item: [1, np.nan, 1, 0] for item in FAQ_ITEMS_NACC},
+    })
+    with patch.object(pd, "read_parquet", return_value=visits):
+        tasks, _ = build_nacc_tasks("synthetic.parquet")
+
+    by_task = {task.task_id: task.df.set_index("subj_id") for task in tasks}
+    cdr = by_task["NACC_T4_cdrsb_24m"]
+    assert cdr.loc["missing", ["cdrsb", "faq", "moca"]].isna().all()
+    assert cdr.index.tolist() == ["missing"]
+    assert cdr.loc["missing", "bl_dt"] == pd.Timestamp("2018-01-01")
+    assert cdr.loc["missing", "mmse_crosswalk"] == 25.0
+    assert cdr.loc["missing", "y"] == 5.0
+    assert by_task["NACC_T1_mci_dem_24m"].loc["missing", "y"] == 1.0
+
+
 def run_all() -> None:
-    for fn in (test_binary_linear_and_hgb_with_missing_and_recalibration, test_continuous_linear_and_hgb_recalibration, test_monsell_lookup):
+    tests = [
+        test_nacc_prediction_separates_first_visit_from_two_year_outcome,
+        test_binary_linear_and_hgb_with_missing_and_recalibration,
+        test_continuous_linear_and_hgb_recalibration,
+        test_monsell_lookup,
+    ]
+    for fn in tests:
         fn()
         print(f"[PASS] {fn.__name__}")
-    print("All 3/3 prediction synthetic unit tests passed.")
+    print(f"All {len(tests)}/{len(tests)} prediction synthetic unit tests passed.")
 
 
 if __name__ == "__main__":

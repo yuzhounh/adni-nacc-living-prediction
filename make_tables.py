@@ -41,13 +41,13 @@ def make_table1_cohort_tasks(res_dir: str, tab_dir: str) -> None:
     lines = [
         r"\begin{table}[!htbp]",
         r"\centering",
-        r"\caption{Dual-cohort fixed-horizon prediction tasks under strict administrative window closure (ADNI and NACC, 2005--2026): fixed 30\% holdout reference performance versus worst rolling prospective calibration shift (linear L2).}",
+        r"\caption{\textbf{Fixed-horizon task performance.} Dual-cohort fixed-horizon prediction tasks under strict administrative window closure (ADNI and NACC, 2005--2026): fixed 30\% holdout reference performance versus worst rolling prospective calibration shift (linear L2).}",
         r"\label{tab:lc03_overview}",
         r"\ManuscriptTableSize{7.8}{9.6}",
         r"\setlength{\tabcolsep}{3.0pt}",
         r"\begin{tabular}{@{}llrrrrrr@{}}",
         r"\toprule",
-        r"Task & Type & Dev $N$ & Eval $N$ & Final Err.$^{\text{a}}$ & Final E/O & Worst E/O & Max $|$Bias$|^{\text{b}}$ \\",
+        r"\ManuscriptHeader{Task} & \ManuscriptHeader{Type} & \ManuscriptHeader{Dev $N$} & \ManuscriptHeader{Eval $N$} & \ManuscriptHeader{Final Err.$^{\text{a}}$} & \ManuscriptHeader{Final E/O} & \ManuscriptHeader{Worst E/O} & \ManuscriptHeader{Max $|$Bias$|^{\text{b}}$} \\",
         r"\midrule",
     ]
     for tid, lbl, ttype in order:
@@ -100,13 +100,13 @@ def make_table2_adni_multimodal(res_dir: str, tab_dir: str) -> None:
     lines = [
         r"\begin{table}[!htbp]",
         r"\centering",
-        r"\caption{ADNI multimodal generational ladder and FreeSurfer pipeline comparison under prospective cross-phase transport and stratified holdout evaluation (linear L2).}",
+        r"\caption{\textbf{Predictor sets across ADNI phases.} ADNI multimodal generational ladder and FreeSurfer pipeline comparison under prospective cross-phase transport and stratified holdout evaluation (linear L2).}",
         r"\label{tab:lc03_adni_multimodal}",
         r"\ManuscriptTableSize{7.5}{9.3}",
         r"\setlength{\tabcolsep}{2.3pt}",
         r"\begin{tabular}{@{}lllrrrrr@{}}",
         r"\toprule",
-        r"Task \& Scenario & Feature Set & Cov.$^{\text{a}}$ & Brier / MAE & AUROC / $R^2$ & E/O & Bias$^{\text{b}}$ \\",
+        r"\ManuscriptHeader{Task \& Scenario} & \ManuscriptHeader{Feature Set} & \ManuscriptHeader{Cov.$^{\text{a}}$} & \ManuscriptHeader{Brier / MAE} & \ManuscriptHeader{AUROC / $R^2$} & \ManuscriptHeader{E/O} & \ManuscriptHeader{Bias$^{\text{b}}$} \\",
         r"\midrule",
     ]
     blocks = [
@@ -160,15 +160,15 @@ def make_table3_nacc_uds(res_dir: str, tab_dir: str) -> None:
         ("NACC_T4_cdrsb_24m", "24m CDR-SB ($n=9{,}312$)"),
     ]
     lines = [
-        r"\begin{table}[!htbp]",
+        r"\begin{table}[!htb]",
         r"\centering",
-        r"\caption{Cross-era prospective transport from NACC UDS 1/2 (2005--2014) to UDS 3 (2015--2023): impact of hard cognitive battery replacement versus Monsell (2016) equipercentile crosswalk harmonization.}",
+        r"\caption{\textbf{Prediction across the NACC test switch.} Comparison of unharmonized test scores and the Monsell (2016) crosswalk in a UDS 1/2 training sample and a UDS 3 test sample.}",
         r"\label{tab:lc03_nacc_uds}",
         r"\ManuscriptTableSize{7.6}{9.4}",
         r"\setlength{\tabcolsep}{2.2pt}",
         r"\begin{tabular}{@{}lllrrrr@{}}",
         r"\toprule",
-        r"Task (UDS3 Test $N$) & Feature Strategy & Model & Brier / MAE & AUROC / $R^2$ & E/O & Bias \\",
+        r"\ManuscriptHeader{Task (UDS3 Test $N$)} & \ManuscriptHeader{Feature Strategy} & \ManuscriptHeader{Model} & \ManuscriptHeader{Brier / MAE} & \ManuscriptHeader{AUROC / $R^2$} & \ManuscriptHeader{E/O} & \ManuscriptHeader{Bias} \\",
         r"\midrule",
     ]
     for ti, (tid, tlbl) in enumerate(tmap):
@@ -208,13 +208,13 @@ def make_supp_tables(res_dir: str, tab_dir: str) -> None:
     lines = [
         r"{\ManuscriptTableSize{7.8}{9.6}\setlength{\tabcolsep}{3.0pt}",
         r"\begin{longtable}{@{}llrrrrrr@{}}",
-        r"\caption{Paired post-sentinel comparison of static expanding-window deployment versus sentinel intercept recalibration across ADNI and NACC tasks (linear L2).}\label{tab:lc03_s1_recal}\\",
+        r"\caption{\textbf{Paired recalibration results.} Paired post-sentinel comparison of static expanding-window deployment versus sentinel intercept recalibration across ADNI and NACC tasks (linear L2).}\label{tab:lc03_s1_recal}\\",
         r"\toprule",
-        r"Task & Year & Raw Err. & Recal.\ Err. & $\Delta$Err. & Raw E/O & Recal.\ E/O & Eval $N$ \\",
+        r"\ManuscriptHeader{Task} & \ManuscriptHeader{Year} & \ManuscriptHeader{Raw Err.} & \ManuscriptHeader{Recal.\ Err.} & \ManuscriptHeader{$\Delta$Err.} & \ManuscriptHeader{Raw E/O} & \ManuscriptHeader{Recal.\ E/O} & \ManuscriptHeader{Eval $N$} \\",
         r"\midrule",
         r"\endfirsthead",
         r"\toprule",
-        r"Task & Year & Raw Err. & Recal.\ Err. & $\Delta$Err. & Raw E/O & Recal.\ E/O & Eval $N$ \\",
+        r"\ManuscriptHeader{Task} & \ManuscriptHeader{Year} & \ManuscriptHeader{Raw Err.} & \ManuscriptHeader{Recal.\ Err.} & \ManuscriptHeader{$\Delta$Err.} & \ManuscriptHeader{Raw E/O} & \ManuscriptHeader{Recal.\ E/O} & \ManuscriptHeader{Eval $N$} \\",
         r"\midrule",
         r"\endhead",
         r"\bottomrule",
@@ -246,13 +246,13 @@ def make_supp_tables(res_dir: str, tab_dir: str) -> None:
     lines2 = [
         r"\begin{table}[!htbp]",
         r"\centering",
-        r"\caption{ADNI Route A historical release fidelity audit: models trained on real \texttt{ADNIMERGE 2023-09} versus \texttt{ADNIMERGE 2025-07} calendar-truncated to $\le$2023-08-31.}",
+        r"\caption{\textbf{Agreement with an archived ADNI release.} ADNI Route A historical release fidelity audit: models trained on real \texttt{ADNIMERGE 2023-09} versus \texttt{ADNIMERGE 2025-07} calendar-truncated to $\le$2023-08-31.}",
         r"\label{tab:lc03_s2_fidelity}",
         r"\ManuscriptTableSize{7.8}{9.6}",
         r"\setlength{\tabcolsep}{3.0pt}",
         r"\begin{tabular}{@{}lllrrrrr@{}}",
         r"\toprule",
-        r"Task & Model & Source Release & Train $N$ & Brier / MAE & AUROC / $R^2$ & E/O & $|\Delta$Err.$|$ \\",
+        r"\ManuscriptHeader{Task} & \ManuscriptHeader{Model} & \ManuscriptHeader{Source Release} & \ManuscriptHeader{Train $N$} & \ManuscriptHeader{Brier / MAE} & \ManuscriptHeader{AUROC / $R^2$} & \ManuscriptHeader{E/O} & \ManuscriptHeader{$|\Delta$Err.$|$} \\",
         r"\midrule",
     ]
     for tid in ["ADNI_T1_mci_dem_24m", "ADNI_T2_mci_dem_36m", "ADNI_T3_cdrsb_24m"]:

@@ -11,13 +11,15 @@ This repository evaluates eight strictly window-closed 24- and 36-month Alzheime
 3. **NACC UDS 1/2 to UDS 3 hard battery replacement vs. Monsell (2016) crosswalk**: Direct prospective comparison of stable core, naive MMSE+MoCA / full UDS switching, and static Monsell Table 3 crosswalk harmonization.
 4. **ADNI real historical snapshot fidelity audit**: Real `ADNIMERGE 2023-09` vs. calendar-truncated `ADNIMERGE 2025-07`.
 
+For NACC, the baseline record is the first visit (`NACCVNUM = 1`). Measurements come from that visit, with its missing values retained.
+
 ## Repository Structure
 
 - `prediction_engine.py`: Leakage-free L2 linear and native-missingness HGB pipelines, calibration-in-the-large intercept/slope solvers, sentinel recalibration, and Monsell (2016) Table 3 lookup.
 - `build_prediction_cohorts.py`: Strict administrative window-closed (`bl_dt + win_hi <= cutoff_dt`) task builder for ADNI and NACC.
 - `run_prediction_transportability.py`: End-to-end four-axis CLI with zero-drift anchor audits.
-- `make_figures.py` / `make_tables.py`: Regenerate all manuscript figures and LaTeX tables from aggregate CSV outputs.
-- `tests/test_prediction_engine.py`: Three pure-synthetic unit tests (zero private data required).
+- `make_figures.py` / `make_tables.py`: Generate data-driven figures and LaTeX tables from aggregate CSV outputs.
+- `tests/test_prediction_engine.py`: Four synthetic tests covering the engine and NACC first-visit selection.
 
 ## Quickstart
 

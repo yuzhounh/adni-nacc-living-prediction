@@ -321,7 +321,8 @@ def build_nacc_tasks(nacc_parquet: str) -> Tuple[List[TaskBundle], Dict]:
     with np.errstate(invalid="ignore"):
         df["faq"] = np.where(faq_cnt >= 8, (np.nansum(faq_mat, axis=1) / np.maximum(faq_cnt, 1)) * 10.0, np.nan)
 
-    bl = df.groupby("NACCID", as_index=False).first().copy()
+    # Keep the recorded first visit as a row, including its missing measurements.
+    bl = df.loc[df["NACCVNUM"].eq(1)].copy()
     bl["subj_id"] = bl["NACCID"].astype(str)
     bl["bl_dt"] = bl["visit_dt"]
     bl["bl_year"] = bl["bl_dt"].dt.year.astype(int)

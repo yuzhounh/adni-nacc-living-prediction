@@ -53,12 +53,12 @@ def _mature_train_mask(df: pd.DataFrame, cutoff_dt: pd.Timestamp, win_hi_m: floa
 
 
 def run_axis1_trajectories_and_rolling(
-    tasks: List[TaskBundle], n_reps_b: int
+    tasks: List[TaskBundle], n_reps_b: int, *, start_task_index: int = 0
 ) -> Tuple[List[Dict], List[Dict], List[Dict]]:
     """Axis 1: Fixed-holdout Trajectories A/B + Rolling Prospective (Expanding vs 5y Sliding vs Intercept Recalibration)."""
     rows_a, rows_b, rows_roll = [], [], []
 
-    for t_idx, tb in enumerate(tasks):
+    for t_idx, tb in enumerate(tasks, start=start_task_index):
         base_fset_name = "M1_Clin_APOE" if tb.cohort == "ADNI" else "NACC_F0_Stable_Core"
         feat_cols = ADNI_FEATURE_SETS[base_fset_name] if tb.cohort == "ADNI" else NACC_FEATURE_SETS[base_fset_name]
 
