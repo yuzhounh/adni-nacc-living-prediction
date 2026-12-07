@@ -1,13 +1,25 @@
 """Read-only dual-cohort builder with strict administrative window closure for dual-cohort ADNI/NACC fixed-horizon prediction."""
 from __future__ import annotations
 
-import glob
 import hashlib
 import os
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
+
+from adni_baseline import (
+    add_demographics,
+    add_scales,
+    clinical_scores,
+    drop_source_dates,
+    load_adni_index,
+    prebaseline_rows,
+    read_adni_measurements,
+    record_adni_audit,
+    select_feature_row,
+)
 
 from prediction_engine import apply_monsell_moca_to_mmse
 
@@ -94,14 +106,9 @@ def _load_fs(csv_path: str, base_bl: pd.DataFrame, prefix: str) -> pd.DataFrame:
         "RID", "EXAMDATE", "ST10CV", "ST29SV", "ST88SV", "ST24CV", "ST83CV",
         "ST24TA", "ST83TA", "ST37SV", "ST96SV", "ST30SV", "ST89SV", "ST40TA", "ST99TA",
     ]
-    fs = pd.read_csv(csv_path, usecols=cols, low_memory=False)
-    fs["RID"] = pd.to_numeric(fs["RID"], errors="coerce")
-    fs["visit_dt"] = pd.to_datetime(fs["EXAMDATE"], errors="coerce")
-    fs = fs.dropna(subset=["RID", "visit_dt"]).copy()
-    fs["RID"] = fs["RID"].astype(int)
-    fs = fs.merge(base_bl[["RID", "bl_dt"]], on="RID", how="inner")
-    fs["diff"] = (fs["visit_dt"] - fs["bl_dt"]).dt.days.abs()
-    fs = fs[fs["diff"] <= 180].sort_values(["RID", "diff"])
+    path = Path(csv_path)
+    fs = read_adni_measurements(path.parent, path.name, "EXAMDATE", cols[2:])
+    fs = prebaseline_rows(fs, base_bl)
 
     icv = _clean_range(fs["ST10CV"], 5e5, 3e6)
     hipp = _clean_range(fs["ST29SV"], 500, 15000) + _clean_range(fs["ST88SV"], 500, 15000)
@@ -119,129 +126,75 @@ def _load_fs(csv_path: str, base_bl: pd.DataFrame, prefix: str) -> pd.DataFrame:
     fs[f"{prefix}_vent_icv"] = (vent / icv) * 1000.0
     fs[f"{prefix}_midtemp_thick"] = mid_t
     out_cols = [f"{prefix}_hipp_icv", f"{prefix}_ent_icv", f"{prefix}_ent_thick", f"{prefix}_vent_icv", f"{prefix}_midtemp_thick"]
-    fs["_ok"] = fs[f"{prefix}_hipp_icv"].notna().astype(int)
-    fs = fs.sort_values(["RID", "_ok", "diff"], ascending=[True, False, True])
-    return fs.groupby("RID", as_index=False).first()[["RID"] + out_cols]
+    return select_feature_row(fs, out_cols)
 
 
 def _nearest_bl_table(csv_path: str, base_bl: pd.DataFrame, dcol: str, col_map: Dict[str, Tuple[str, float, float]], max_days: int = 180) -> pd.DataFrame:
-    use = ["RID", dcol] + list(col_map.keys())
-    df = pd.read_csv(csv_path, usecols=use, low_memory=False)
-    df["RID"] = pd.to_numeric(df["RID"], errors="coerce")
-    df["visit_dt"] = pd.to_datetime(df[dcol], errors="coerce")
-    df = df.dropna(subset=["RID", "visit_dt"]).copy()
-    df["RID"] = df["RID"].astype(int)
-    df = df.merge(base_bl[["RID", "bl_dt"]], on="RID", how="inner")
-    df["diff"] = (df["visit_dt"] - df["bl_dt"]).dt.days.abs()
-    df = df[df["diff"] <= max_days].sort_values(["RID", "diff"])
+    path = Path(csv_path)
+    df = read_adni_measurements(path.parent, path.name, dcol, list(col_map))
+    df = prebaseline_rows(df, base_bl, max_days=max_days)
     out_cols = []
     for raw_c, (new_c, lo, hi) in col_map.items():
         df[new_c] = _clean_range(df[raw_c], lo, hi)
         out_cols.append(new_c)
-    df["_has"] = df[out_cols[0]].notna().astype(int)
-    df = df.sort_values(["RID", "_has", "diff"], ascending=[True, False, True])
-    return df.groupby("RID", as_index=False).first()[["RID"] + out_cols]
+    return select_feature_row(df, out_cols)
 
 
-def build_adni_tasks(adni_raw_dir: str, adni_extract_dir: str) -> Tuple[List[TaskBundle], Dict]:
-    """Build 4 strict window-closed ADNI fixed-horizon tasks with clinical, APOE, FS7, historical FS, Amyloid/Tau PET, CSF, and Plasma."""
+def build_adni_tasks(
+    adni_raw_dir: str, adni_extract_dir: str, *, audit: dict | None = None,
+) -> Tuple[List[TaskBundle], Dict]:
+    """Build fixed-horizon ADNI tasks from the diagnosis-record availability time zero."""
     v26 = os.path.join(adni_extract_dir, "v2026_10", "csv")
-    adsl = pd.read_csv(os.path.join(v26, "ADSL.csv"), low_memory=False)
-    adsl["RID"] = pd.to_numeric(adsl["SUBJID"], errors="coerce")
-    enrl = adsl[(adsl["ENRLFL"] == "Y") & (adsl["ORIGPROT"].isin(ADNI_PHASES))].dropna(subset=["RID"]).drop_duplicates("RID").copy()
-    enrl["RID"] = enrl["RID"].astype(int)
+    enrollment, dx, registry = load_adni_index(adni_raw_dir, v26)
+    base = enrollment.loc[enrollment["bl_dt"].notna()].copy().set_index("RID")
+    add_demographics(base, v26, registry, _parse_apoe4)
 
-    dx_candidates = sorted(glob.glob(os.path.join(adni_raw_dir, "DXSUM*.csv")))
-    if not dx_candidates:
-        raise FileNotFoundError(f"No DXSUM*.csv found under {adni_raw_dir}")
-    dx = pd.read_csv(dx_candidates[-1], low_memory=False)
-    dx["RID"] = pd.to_numeric(dx["RID"], errors="coerce")
-    dx["visit_dt"] = pd.to_datetime(dx["EXAMDATE"], errors="coerce")
-    dx["dx"] = pd.to_numeric(dx["DIAGNOSIS"], errors="coerce")
-    dx = dx[dx["RID"].isin(enrl["RID"]) & dx["visit_dt"].notna() & dx["dx"].isin([1, 2, 3])].copy()
-    dx["RID"] = dx["RID"].astype(int)
-    dx = dx.sort_values(["RID", "visit_dt"])
-
-    bl_dx = dx.groupby("RID", as_index=False).first().rename(columns={"visit_dt": "bl_dt", "dx": "bl_dx"})
-    base = enrl[["RID", "ORIGPROT", "AGE", "SEX", "EDUC", "APOE"]].merge(bl_dx[["RID", "bl_dt", "bl_dx"]], on="RID", how="inner")
-
-    demog = pd.read_csv(os.path.join(v26, "PTDEMOG.csv"), usecols=["RID", "VISDATE", "PTEDUCAT"], low_memory=False)
-    demog = demog.sort_values(["RID", "VISDATE"]).groupby("RID", as_index=False).first()
-    apoe_tab = pd.read_csv(os.path.join(v26, "APOERES.csv"), usecols=["RID", "GENOTYPE"], low_memory=False).dropna(subset=["GENOTYPE"]).drop_duplicates("RID")
-    base = base.merge(demog[["RID", "PTEDUCAT"]], on="RID", how="left").merge(apoe_tab, on="RID", how="left")
-
-    base["age"] = _clean_range(base["AGE"], 40, 110)
-    base["sex_male"] = np.where(base["SEX"] == "Male", 1.0, np.where(base["SEX"] == "Female", 0.0, np.nan))
-    base["educ"] = _clean_range(base["EDUC"], 0, 30).fillna(_clean_range(base["PTEDUCAT"], 0, 30))
-    base["apoe4_count"] = _parse_apoe4(base["APOE"]).fillna(_parse_apoe4(base["GENOTYPE"]))
-
-    adqs = pd.read_csv(os.path.join(v26, "ADQS.csv"), usecols=["SUBJID", "PARAMCD", "AVAL", "ADT", "ABLFL"], low_memory=False)
-    adqs["RID"] = pd.to_numeric(adqs["SUBJID"], errors="coerce")
-    adqs = adqs[adqs["RID"].isin(base["RID"]) & adqs["PARAMCD"].isin(["CDRSB", "FAQTOTAL", "MMSCORE", "LDELTOTL", "TRABSCOR"])].copy()
-    adqs["RID"] = adqs["RID"].astype(int)
-    adqs["visit_dt"] = pd.to_datetime(adqs["ADT"], errors="coerce")
-    adqs["AVAL"] = pd.to_numeric(adqs["AVAL"], errors="coerce")
-    adqs = adqs.dropna(subset=["AVAL", "visit_dt"])
-
-    base = base.set_index("RID")
-    for pcd, cname, lo, hi in [
+    specs = [
         ("CDRSB", "cdrsb", 0.0, 18.0),
         ("FAQTOTAL", "faq", 0.0, 30.0),
         ("MMSCORE", "mmse", 0.0, 30.0),
         ("LDELTOTL", "ldel", 0.0, 25.0),
         ("TRABSCOR", "trailb", 0.0, 300.0),
-    ]:
-        sub = adqs[adqs["PARAMCD"] == pcd].copy()
-        sub["val"] = _clean_range(sub["AVAL"], lo, hi)
-        sub = sub.dropna(subset=["val"]).merge(base[["bl_dt"]].reset_index(), on="RID", how="inner")
-        sub["diff"] = (sub["visit_dt"] - sub["bl_dt"]).dt.days.abs()
-        sub["is_abl"] = (sub["ABLFL"] == "Y").astype(int)
-        sub = sub[(sub["is_abl"] == 1) | (sub["diff"] <= 180)].sort_values(["RID", "is_abl", "diff"], ascending=[True, False, True])
-        base[cname] = sub.groupby("RID")["val"].first()
+    ]
+    adqs = read_adni_measurements(v26, "ADQS.csv", "ADT", ["PARAMCD", "AVAL"], id_column="SUBJID")
+    adqs = adqs.loc[adqs["RID"].isin(base.index) & adqs["PARAMCD"].isin([spec[0] for spec in specs])]
+    entry_adqs = prebaseline_rows(adqs, base)
+    for param, cname, lo, hi in specs:
+        add_scales(base, entry_adqs.loc[entry_adqs["PARAMCD"].eq(param)], [("AVAL", cname, lo, hi)])
 
-    nb = pd.read_csv(os.path.join(v26, "NEUROBAT.csv"), usecols=["RID", "VISDATE", "TRAASCOR", "TRABSCOR", "CATANIMSC"], low_memory=False)
-    nb["RID"] = pd.to_numeric(nb["RID"], errors="coerce")
-    nb = nb[nb["RID"].isin(base.index)].copy()
-    nb["RID"] = nb["RID"].astype(int)
-    nb["visit_dt"] = pd.to_datetime(nb["VISDATE"], errors="coerce")
-    nb = nb.dropna(subset=["visit_dt"]).merge(base[["bl_dt"]].reset_index(), on="RID", how="inner")
-    nb["diff"] = (nb["visit_dt"] - nb["bl_dt"]).dt.days.abs()
-    nb = nb[nb["diff"] <= 180].sort_values(["RID", "diff"])
-    for raw_c, out_c, lo, hi in [("TRAASCOR", "traila", 0.0, 150.0), ("CATANIMSC", "animals", 0.0, 77.0), ("TRABSCOR", "trailb_nb", 0.0, 300.0)]:
-        tmp = nb.assign(_v=_clean_range(nb[raw_c], lo, hi)).dropna(subset=["_v"]).groupby("RID")["_v"].first()
-        if out_c == "trailb_nb":
-            base["trailb"] = base["trailb"].fillna(tmp)
-        else:
-            base[out_c] = tmp
-
+    nb = read_adni_measurements(v26, "NEUROBAT.csv", "VISDATE", ["TRAASCOR", "TRABSCOR", "CATANIMSC"])
+    entry_nb = prebaseline_rows(nb, base)
+    add_scales(base, entry_nb, [("TRAASCOR", "traila", 0.0, 150.0), ("CATANIMSC", "animals", 0.0, 77.0)])
+    add_scales(base, entry_nb, [("TRABSCOR", "trailb", 0.0, 300.0)], fill=True)
     base = base.reset_index()
 
     # Structural MRI (Unified FS7 + Historical phase-native FS)
-    base = base.merge(_load_fs(os.path.join(v26, "UCSFFSX7.csv"), base[["RID", "bl_dt"]], "fs7"), on="RID", how="left")
+    base = base.merge(_load_fs(os.path.join(v26, "UCSFFSX7.csv"), base[["RID", "ORIGPROT", "bl_dt"]], "fs7"), on="RID", how="left")
     fs_h = pd.concat([
-        _load_fs(os.path.join(v26, "UCSFFSX.csv"), base[base["ORIGPROT"] == "ADNI1"][["RID", "bl_dt"]], "fsh"),
-        _load_fs(os.path.join(v26, "UCSFFSX51.csv"), base[base["ORIGPROT"].isin(["ADNIGO", "ADNI2"])][["RID", "bl_dt"]], "fsh"),
-        _load_fs(os.path.join(v26, "UCSFFSX6.csv"), base[base["ORIGPROT"] == "ADNI3"][["RID", "bl_dt"]], "fsh"),
-        _load_fs(os.path.join(v26, "UCSFFSX7.csv"), base[base["ORIGPROT"] == "ADNI4"][["RID", "bl_dt"]], "fsh"),
+        _load_fs(os.path.join(v26, "UCSFFSX.csv"), base[base["ORIGPROT"] == "ADNI1"][["RID", "ORIGPROT", "bl_dt"]], "fsh"),
+        _load_fs(os.path.join(v26, "UCSFFSX51.csv"), base[base["ORIGPROT"].isin(["ADNIGO", "ADNI2"])][["RID", "ORIGPROT", "bl_dt"]], "fsh"),
+        _load_fs(os.path.join(v26, "UCSFFSX6.csv"), base[base["ORIGPROT"] == "ADNI3"][["RID", "ORIGPROT", "bl_dt"]], "fsh"),
+        _load_fs(os.path.join(v26, "UCSFFSX7.csv"), base[base["ORIGPROT"] == "ADNI4"][["RID", "ORIGPROT", "bl_dt"]], "fsh"),
     ], ignore_index=True).drop_duplicates("RID")
     base = base.merge(fs_h, on="RID", how="left")
 
     # Molecular modalities (baseline <= 180d)
     amy_df = _nearest_bl_table(
-        os.path.join(v26, "UCBERKELEY_AMY_6MM.csv"), base[["RID", "bl_dt"]], "SCANDATE",
+        os.path.join(v26, "UCBERKELEY_AMY_6MM.csv"), base[["RID", "ORIGPROT", "bl_dt"]], "SCANDATE",
         {"CENTILOIDS": ("amy_centiloids", -100.0, 300.0), "SUMMARY_SUVR": ("amy_suvr", 0.5, 4.0)},
     )
     tau_df = _nearest_bl_table(
-        os.path.join(v26, "UCBERKELEY_TAU_6MM.csv"), base[["RID", "bl_dt"]], "SCANDATE",
+        os.path.join(v26, "UCBERKELEY_TAU_6MM.csv"), base[["RID", "ORIGPROT", "bl_dt"]], "SCANDATE",
         {"META_TEMPORAL_SUVR": ("tau_meta_suvr", 0.5, 5.0), "CTX_ENTORHINAL_SUVR": ("tau_ent_suvr", 0.5, 5.0)},
     )
     csf_df = _nearest_bl_table(
-        os.path.join(v26, "UPENNBIOMK_ROCHE_ELECSYS.csv"), base[["RID", "bl_dt"]], "EXAMDATE",
+        os.path.join(v26, "UPENNBIOMK_ROCHE_ELECSYS.csv"), base[["RID", "ORIGPROT", "bl_dt"]], "EXAMDATE",
         {"ABETA42": ("csf_abeta42", 50.0, 5000.0), "PTAU": ("csf_ptau", 1.0, 300.0), "TAU": ("csf_tau", 20.0, 3000.0)},
     )
     csf_df["csf_ptau_ab42"] = csf_df["csf_ptau"] / np.maximum(csf_df["csf_abeta42"], 1.0)
+    csf_df["_date_csf_ptau_ab42"] = csf_df["_date_csf_ptau"].where(csf_df["csf_ptau_ab42"].notna())
     pl_df = _nearest_bl_table(
-        os.path.join(v26, "UPENN_PLASMA_FUJIREBIO_QUANTERIX.csv"), base[["RID", "bl_dt"]], "EXAMDATE",
+        os.path.join(v26, "UPENN_PLASMA_FUJIREBIO_QUANTERIX.csv"), base[["RID", "ORIGPROT", "bl_dt"]], "EXAMDATE",
         {"pT217_AB42_F": ("pl_pt217_ab42", 0.0, 50.0), "AB42_AB40_F": ("pl_ab42_ab40", 0.0, 2.0), "NfL_Q": ("pl_nfl", 0.5, 500.0), "GFAP_Q": ("pl_gfap", 5.0, 2000.0)},
     )
     for mdf in (amy_df, tau_df, csf_df, pl_df):
@@ -250,9 +203,11 @@ def build_adni_tasks(adni_raw_dir: str, adni_extract_dir: str) -> Tuple[List[Tas
     base["subj_id"] = base["RID"].map(lambda r: f"ADNI_{int(r):05d}")
     base["phase_ver"] = base["ORIGPROT"].astype(str)
     base["bl_year"] = base["bl_dt"].dt.year.astype(int)
-    base["stratum"] = base["phase_ver"] + "_" + base["bl_dx"].astype(int).astype(str)
+    base["stratum"] = base["phase_ver"] + "_" + base["bl_dx"].fillna(-1).astype(int).astype(str)
     base["is_eval"] = _deterministic_holdout(base["subj_id"], base["stratum"], "LC03-adni-pred-eval-20261123", frac=0.30)
 
+    record_adni_audit(audit, enrollment, base)
+    base = drop_source_dates(base)
     final_cut = pd.Timestamp("2026-11-20")
 
     # Build strict window-closed longitudinal outcomes
@@ -274,13 +229,8 @@ def build_adni_tasks(adni_raw_dir: str, adni_extract_dir: str) -> Tuple[List[Tas
         return TaskBundle("ADNI", tid, lbl, "binary", h_m, lo, hi, final_cut, b)
 
     def _make_cont_task(tid: str, lbl: str, fname: str, dcol: str, scol: str, pcd: str, lo_v: float, hi_v: float) -> TaskBundle:
-        r_t = pd.read_csv(os.path.join(v26, fname), usecols=["RID", dcol, scol], low_memory=False)
-        r_t["RID"] = pd.to_numeric(r_t["RID"], errors="coerce")
-        r_t["visit_dt"] = pd.to_datetime(r_t[dcol], errors="coerce")
-        r_t["val"] = _clean_range(r_t[scol], lo_v, hi_v)
-        a_t = adqs[adqs["PARAMCD"] == pcd][["RID", "visit_dt", "AVAL"]].rename(columns={"AVAL": "val"})
-        comb = pd.concat([r_t[["RID", "visit_dt", "val"]], a_t], ignore_index=True).dropna()
-        comb["RID"] = comb["RID"].astype(int)
+        raw_scores = read_adni_measurements(v26, fname, dcol, [scol])
+        comb = clinical_scores(raw_scores, adqs, scol, pcd, lo_v, hi_v)
         comb = comb.merge(base[["RID", "bl_dt"]], on="RID", how="inner")
         comb["fu_m"] = (comb["visit_dt"] - comb["bl_dt"]).dt.days / 30.4375
         w = comb[(comb["fu_m"] >= 21.0) & (comb["fu_m"] <= 27.0)].copy()

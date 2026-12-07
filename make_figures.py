@@ -177,7 +177,7 @@ def make_fig1(res_dir: str, fig_dir: str) -> None:
 
 
 def make_fig2(res_dir: str, fig_dir: str) -> None:
-    """Figure 2: ADNI Multimodal Generational Ladder & Structural MRI Calibration Anchoring."""
+    """Figure 2: ADNI multimodal prediction and cross-phase calibration."""
     mm = pd.read_csv(os.path.join(res_dir, "adni_multimodal_pipeline_shift.csv"))
     lin = mm[mm["model_family"] == "linear_l2"]
 
@@ -197,8 +197,10 @@ def make_fig2(res_dir: str, fig_dir: str) -> None:
     s2 = lin[(lin["task_id"] == "ADNI_T1_mci_dem_24m") & (lin["scenario"] == "prospective_ADNI1GO2_to_ADNI34")].set_index("feature_set")
     v1 = [s1.loc[f, "oe_ratio"] if f in s1.index else np.nan for f in f_order]
     v2 = [s2.loc[f, "oe_ratio"] if f in s2.index else np.nan for f in f_order]
-    b1 = ax.bar(x - w / 2, v1, width=w, color=PALETTE["teal"], label="ADNI1 -> GO/2/3/4 (n=601)")
-    b2 = ax.bar(x + w / 2, v2, width=w, color=PALETTE["coral"], label="ADNI1/GO/2 -> ADNI3/4 (n=199)")
+    n1 = f" (n={int(s1['test_n'].iloc[0])})" if not s1.empty else ""
+    n2 = f" (n={int(s2['test_n'].iloc[0])})" if not s2.empty else ""
+    b1 = ax.bar(x - w / 2, v1, width=w, color=PALETTE["teal"], label=f"ADNI1 -> GO/2/3/4{n1}")
+    b2 = ax.bar(x + w / 2, v2, width=w, color=PALETTE["coral"], label=f"ADNI1/GO/2 -> ADNI3/4{n2}")
     ax.axhline(1.0, color="black", lw=1.0, ls=":")
     for bars in (b1, b2):
         for bar in bars:
@@ -210,7 +212,7 @@ def make_fig2(res_dir: str, fig_dir: str) -> None:
     ax.set_ylabel("Prospective E/O Risk Ratio (24m MCI->Dem)")
     # Reserve headroom for the legend and the labels above the tallest bars.
     ax.set_ylim(0, max(1.42 * np.nanmax(v1 + v2), 2.8))
-    ax.set_title("A. Structural MRI Calibration Anchoring")
+    ax.set_title("A. Structural MRI and Cross-phase Calibration")
     ax.legend(frameon=True, loc="upper right")
 
     # Panel B: Molecular Era (GO/2 -> ADNI3/4 & GO/2/3 Holdout) AUROC & Brier on 36m MCI->Dem
