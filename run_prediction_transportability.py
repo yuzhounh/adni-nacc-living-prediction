@@ -16,6 +16,8 @@ import pandas as pd
 
 from build_prediction_cohorts import (
     ADNI_FEATURE_SETS,
+    ADNI_FSH_COLS,
+    ADNI_FS7_COLS,
     NACC_FEATURE_SETS,
     TaskBundle,
     build_adni_tasks,
@@ -59,7 +61,7 @@ def run_axis1_trajectories_and_rolling(
     rows_a, rows_b, rows_roll = [], [], []
 
     for t_idx, tb in enumerate(tasks, start=start_task_index):
-        base_fset_name = "M1_Clin_APOE" if tb.cohort == "ADNI" else "NACC_F0_Stable_Core"
+        base_fset_name = "M0_Clinical" if tb.cohort == "ADNI" else "NACC_F0_Stable_Core"
         feat_cols = ADNI_FEATURE_SETS[base_fset_name] if tb.cohort == "ADNI" else NACC_FEATURE_SETS[base_fset_name]
 
         dev_full = tb.df[~tb.df["is_eval"]].copy().sort_values("subj_id").reset_index(drop=True)
@@ -250,24 +252,24 @@ def run_axis2_adni_multimodal_and_pipeline(adni_tasks: List[TaskBundle]) -> List
         df = tb.df.copy()
 
         # Stratum 1 (Full 20y): ADNI1 -> ADNIGO/2/3/4 AND fixed 30% holdout across all phases
-        # Comparing M0_Clinical, M1_Clin_APOE, M2_Clin_APOE_FS7, M3_Clin_APOE_FSHist
+        # Comparing the clinical baseline with unified and historical FreeSurfer panels
         scenarios = [
             ("full_20y_holdout", df[~df["is_eval"]], df[df["is_eval"]],
-             ["M0_Clinical", "M1_Clin_APOE", "M2_Clin_APOE_FS7", "M3_Clin_APOE_FSHist"]),
+             ["M0_Clinical", "M2_Clin_FS7", "M3_Clin_FSHist"]),
             ("prospective_ADNI1_to_GO23", df[df["phase_ver"] == "ADNI1"], df[df["phase_ver"].isin(["ADNIGO", "ADNI2", "ADNI3", "ADNI4"])],
-             ["M0_Clinical", "M1_Clin_APOE", "M2_Clin_APOE_FS7", "M3_Clin_APOE_FSHist"]),
+             ["M0_Clinical", "M2_Clin_FS7", "M3_Clin_FSHist"]),
             ("prospective_ADNI1GO2_to_ADNI34", df[df["phase_ver"].isin(["ADNI1", "ADNIGO", "ADNI2"])], df[df["phase_ver"].isin(["ADNI3", "ADNI4"])],
-             ["M0_Clinical", "M1_Clin_APOE", "M2_Clin_APOE_FS7", "M3_Clin_APOE_FSHist"]),
+             ["M0_Clinical", "M2_Clin_FS7", "M3_Clin_FSHist"]),
             # Stratum 2 (Molecular era: ADNIGO/2 -> ADNI3/4 where Amyloid PET & CSF are active)
             ("molecular_era_GO2_to_ADNI34", df[df["phase_ver"].isin(["ADNIGO", "ADNI2"])], df[df["phase_ver"].isin(["ADNI3", "ADNI4"])],
-             ["M1_Clin_APOE", "M2_Clin_APOE_FS7", "M4_Clin_APOE_FS7_AmyPET", "M5_Clin_APOE_FS7_CSF"]),
+             ["M0_Clinical", "M2_Clin_FS7", "M4_Clin_FS7_AmyPET", "M5_Clin_FS7_CSF"]),
             ("molecular_era_GO23_holdout", df[df["phase_ver"].isin(["ADNIGO", "ADNI2", "ADNI3"]) & (~df["is_eval"])],
              df[df["phase_ver"].isin(["ADNIGO", "ADNI2", "ADNI3"]) & (df["is_eval"])],
-             ["M1_Clin_APOE", "M2_Clin_APOE_FS7", "M4_Clin_APOE_FS7_AmyPET", "M5_Clin_APOE_FS7_CSF"]),
+             ["M0_Clinical", "M2_Clin_FS7", "M4_Clin_FS7_AmyPET", "M5_Clin_FS7_CSF"]),
             # Stratum 3 (Modern Tau PET & Plasma era: ADNI3/4 internal holdout)
             ("modern_ADNI34_holdout", df[df["phase_ver"].isin(["ADNI3", "ADNI4"]) & (~df["is_eval"])],
              df[df["phase_ver"].isin(["ADNI3", "ADNI4"]) & (df["is_eval"])],
-             ["M1_Clin_APOE", "M2_Clin_APOE_FS7", "M4_Clin_APOE_FS7_AmyPET", "M6_Clin_APOE_FS7_TauPET", "M7_Clin_APOE_FS7_Plasma"]),
+             ["M0_Clinical", "M2_Clin_FS7", "M4_Clin_FS7_AmyPET", "M6_Clin_FS7_TauPET", "M7_Clin_FS7_Plasma"]),
         ]
 
         for scen_name, tr_df, te_df, fset_list in scenarios:
@@ -285,16 +287,25 @@ def run_axis2_adni_multimodal_and_pipeline(adni_tasks: List[TaskBundle]) -> List
                 tr_mod_cov = float(tr_df[last_col].notna().mean() * 100.0)
                 te_mod_cov = float(te_df[last_col].notna().mean() * 100.0)
 
+                mri_cols = [col for col in fcols if col in ADNI_FS7_COLS or col in ADNI_FSH_COLS]
+                train_mri_n = int(tr_df[mri_cols].notna().any(axis=1).sum()) if mri_cols else None
+                test_mri_n = int(te_df[mri_cols].notna().any(axis=1).sum()) if mri_cols else None
+                # An MRI panel cannot be evaluated if this modality is absent throughout either split.
+                supported = train_mri_n != 0 and test_mri_n != 0
                 for fam in MODEL_FAMILIES:
-                    m = fit_prediction_model(tr_df[fcols].to_numpy(float), tr_df["y"].to_numpy(float), tb.task_type, fam, seed=20261123)
-                    if not m.valid_fit:
-                        continue
-                    pred = predict_values(m, te_df[fcols].to_numpy(float))
-                    met = evaluate_predictions(te_df["y"].to_numpy(float), pred, tb.task_type)
+                    met = {}
+                    if supported:
+                        m = fit_prediction_model(tr_df[fcols].to_numpy(float), tr_df["y"].to_numpy(float), tb.task_type, fam, seed=20261123)
+                        if not m.valid_fit:
+                            continue
+                        pred = predict_values(m, te_df[fcols].to_numpy(float))
+                        met = evaluate_predictions(te_df["y"].to_numpy(float), pred, tb.task_type)
                     rows.append({
                         "task_id": tb.task_id, "task_type": tb.task_type,
                         "scenario": scen_name, "feature_set": fset_name, "model_family": fam,
                         "train_n": int(len(tr_df)), "test_n": int(len(te_df)),
+                        "train_mri_any_n": train_mri_n, "test_mri_any_n": test_mri_n,
+                        "evaluation_status": "evaluated" if supported else "mri_unavailable",
                         "train_last_mod_cov_pct": round(tr_mod_cov, 1),
                         "test_last_mod_cov_pct": round(te_mod_cov, 1),
                         "train_overall_cov_pct": round(tr_avail, 1),
@@ -361,7 +372,7 @@ def run_axis4_adni_snapshot_fidelity(adni_raw_dir: str, adni_extract_dir: str, a
 
     p23 = _prep_am(am23)
     p25 = _prep_am(am25)
-    fcols = ADNI_FEATURE_SETS["M1_Clin_APOE"]
+    fcols = ADNI_FEATURE_SETS["M0_Clinical"]
 
     for tid in ("ADNI_T1_mci_dem_24m", "ADNI_T2_mci_dem_36m", "ADNI_T3_cdrsb_24m"):
         tb = t_map[tid]

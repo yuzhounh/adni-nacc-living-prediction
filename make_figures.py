@@ -141,9 +141,9 @@ def make_fig1(res_dir: str, fig_dir: str) -> None:
         ax.axhline(1.0, color="black", lw=1.0, ls=":", alpha=0.7, label="Ideal calibration (E/O = 1.0)")
         ax.plot(sub_a["yr"], sub_a[metric], color=PALETTE["slate"], lw=2.0, marker="o", ms=3.5, label="Fixed 30% holdout (Traj. A)")
         if len(s_exp) > 0:
-            ax.plot(s_exp["deploy_year"], s_exp[metric], color=PALETTE["crimson"], lw=2.2, marker="s", ms=4.5, label="Rolling prospective: Expanding")
+            ax.plot(s_exp["deploy_year"], s_exp[metric], color=PALETTE["crimson"], lw=2.2, marker="s", ms=4.5, label="Retrospective rolling: Expanding")
         if len(s_sli) > 0:
-            ax.plot(s_sli["deploy_year"], s_sli[metric], color=PALETTE["coral"], lw=1.8, ls="--", marker="^", ms=4.0, label="Rolling prospective: 5y Sliding")
+            ax.plot(s_sli["deploy_year"], s_sli[metric], color=PALETTE["coral"], lw=1.8, ls="--", marker="^", ms=4.0, label="Retrospective rolling: 5y Sliding")
         if len(s_rec) > 0:
             ax.plot(s_rec["deploy_year"], s_rec[metric], color=PALETTE["teal"], lw=2.0, marker="D", ms=4.0, label="Rolling + Sentinel recalibration")
 
@@ -189,8 +189,8 @@ def make_fig2(res_dir: str, fig_dir: str) -> None:
 
     # Panel A: Prospective ADNI1 -> GO/2/3/4 and ADNI1/GO/2 -> ADNI3/4 E/O anchoring on 24m MCI->Dem
     ax = axes[0]
-    f_order = ["M0_Clinical", "M1_Clin_APOE", "M2_Clin_APOE_FS7", "M3_Clin_APOE_FSHist"]
-    f_labels = ["Clinical", "+APOE", "+FS7\n(Unified)", "+FS Hist\n(4.3-7.x)"]
+    f_order = ["M0_Clinical", "M2_Clin_FS7", "M3_Clin_FSHist"]
+    f_labels = ["Clinical", "+FS7\n(Unified)", "+FS Hist\n(4.3-7.x)"]
     x = np.arange(len(f_order))
     w = 0.35
     s1 = lin[(lin["task_id"] == "ADNI_T1_mci_dem_24m") & (lin["scenario"] == "prospective_ADNI1_to_GO23")].set_index("feature_set")
@@ -209,7 +209,7 @@ def make_fig2(res_dir: str, fig_dir: str) -> None:
                 ax.text(bar.get_x() + bar.get_width() / 2, h + 0.04, f"{h:.2f}", ha="center", va="bottom", fontsize=7.5)
     ax.set_xticks(x)
     ax.set_xticklabels(f_labels)
-    ax.set_ylabel("Prospective E/O Risk Ratio (24m MCI->Dem)")
+    ax.set_ylabel("E/O Risk Ratio (24m MCI->Dem)")
     # Reserve headroom for the legend and the labels above the tallest bars.
     ax.set_ylim(0, max(1.42 * np.nanmax(v1 + v2), 2.8))
     ax.set_title("A. Structural MRI and Cross-phase Calibration")
@@ -217,15 +217,15 @@ def make_fig2(res_dir: str, fig_dir: str) -> None:
 
     # Panel B: Molecular Era (GO/2 -> ADNI3/4 & GO/2/3 Holdout) AUROC & Brier on 36m MCI->Dem
     ax = axes[1]
-    m_order = ["M1_Clin_APOE", "M2_Clin_APOE_FS7", "M4_Clin_APOE_FS7_AmyPET", "M5_Clin_APOE_FS7_CSF"]
-    m_labels = ["Clin+APOE", "+FS7", "+Amyloid\nPET", "+CSF\nElecsys"]
+    m_order = ["M0_Clinical", "M2_Clin_FS7", "M4_Clin_FS7_AmyPET", "M5_Clin_FS7_CSF"]
+    m_labels = ["Clinical", "+FS7", "+Amyloid\nPET", "+CSF\nElecsys"]
     xm = np.arange(len(m_order))
     s_pro = lin[(lin["task_id"] == "ADNI_T2_mci_dem_36m") & (lin["scenario"] == "molecular_era_GO2_to_ADNI34")].set_index("feature_set")
     s_hol = lin[(lin["task_id"] == "ADNI_T2_mci_dem_36m") & (lin["scenario"] == "molecular_era_GO23_holdout")].set_index("feature_set")
     au_pro = [s_pro.loc[f, "auroc"] if f in s_pro.index else np.nan for f in m_order]
     au_hol = [s_hol.loc[f, "auroc"] if f in s_hol.index else np.nan for f in m_order]
     ax.plot(xm, au_hol, color=PALETTE["navy"], lw=2.2, marker="o", ms=6, label="GO/2/3 Holdout AUROC")
-    ax.plot(xm, au_pro, color=PALETTE["crimson"], lw=2.2, ls="--", marker="s", ms=6, label="Prospective GO/2 -> ADNI3/4 AUROC")
+    ax.plot(xm, au_pro, color=PALETTE["crimson"], lw=2.2, ls="--", marker="s", ms=6, label="GO/2 -> ADNI3/4 AUROC")
     for i, (yh, yp) in enumerate(zip(au_hol, au_pro)):
         if np.isfinite(yh):
             ax.text(i, yh + 0.008, f"{yh:.3f}", ha="center", fontsize=7.5, color=PALETTE["navy"])
@@ -236,13 +236,13 @@ def make_fig2(res_dir: str, fig_dir: str) -> None:
     ax.set_xlim(-0.42, xm[-1] + 0.23)
     ax.set_ylim(0.78, 0.95)
     ax.set_ylabel("36m MCI-to-Dementia AUROC")
-    ax.set_title("B. Molecular Era (ADNIGO/2 -> ADNI3/4)")
+    ax.set_title("B. Molecular-era Feature Sets")
     ax.legend(frameon=True, loc="lower right")
 
     # Panel C: Modern ADNI3/4 Holdout (Tau PET & Plasma) on 24m CDR-SB MAE and 36m AUROC
     ax = axes[2]
-    mod_ord = ["M1_Clin_APOE", "M2_Clin_APOE_FS7", "M4_Clin_APOE_FS7_AmyPET", "M6_Clin_APOE_FS7_TauPET", "M7_Clin_APOE_FS7_Plasma"]
-    mod_lbl = ["Clin+\nAPOE", "+FS7", "+Amy\nPET", "+Tau\nPET", "+Plasma\npT217"]
+    mod_ord = ["M0_Clinical", "M2_Clin_FS7", "M4_Clin_FS7_AmyPET", "M6_Clin_FS7_TauPET", "M7_Clin_FS7_Plasma"]
+    mod_lbl = ["Clinical", "+FS7", "+Amy\nPET", "+Tau\nPET", "+Plasma\npT217"]
     x3 = np.arange(len(mod_ord))
     s_cdr = lin[(lin["task_id"] == "ADNI_T3_cdrsb_24m") & (lin["scenario"] == "modern_ADNI34_holdout")].set_index("feature_set")
     maes = [s_cdr.loc[f, "mae"] if f in s_cdr.index else np.nan for f in mod_ord]
@@ -377,7 +377,7 @@ def make_supp_figures(res_dir: str, fig_dir: str) -> None:
     ]
     for col_i, (tid, title) in enumerate(ctasks):
         sub = df_r[(df_r["task_id"] == tid) & (df_r["model_family"] == "linear_l2")]
-        for row_i, (mcol, ylbl) in enumerate([("mae", "Prospective MAE"), ("bias_pct_or_unit", "Mean Prediction Bias")]):
+        for row_i, (mcol, ylbl) in enumerate([("mae", "Rolling MAE"), ("bias_pct_or_unit", "Mean Prediction Bias")]):
             ax = axes[row_i, col_i]
             if row_i == 1:
                 ax.axhline(0.0, color="black", lw=1.0, ls=":")

@@ -31,27 +31,25 @@ FAQ_ITEMS_NACC = [
 ]
 
 ADNI_M0_CLIN = ["age", "sex_male", "educ", "cdrsb", "faq", "mmse", "ldel", "traila", "trailb", "animals"]
-ADNI_M1_APOE = ADNI_M0_CLIN + ["apoe4_count"]
 ADNI_FS7_COLS = ["fs7_hipp_icv", "fs7_ent_icv", "fs7_ent_thick", "fs7_vent_icv", "fs7_midtemp_thick"]
 ADNI_FSH_COLS = ["fsh_hipp_icv", "fsh_ent_icv", "fsh_ent_thick", "fsh_vent_icv", "fsh_midtemp_thick"]
-ADNI_AMY_COLS = ["amy_centiloids", "amy_suvr"]
+ADNI_AMY_COLS = ["amy_centiloids"]
 ADNI_CSF_COLS = ["csf_abeta42", "csf_ptau", "csf_tau", "csf_ptau_ab42"]
 ADNI_TAU_COLS = ["tau_meta_suvr", "tau_ent_suvr"]
 ADNI_PLASMA_COLS = ["pl_pt217_ab42", "pl_ab42_ab40", "pl_nfl", "pl_gfap"]
 
 ADNI_FEATURE_SETS = {
     "M0_Clinical": ADNI_M0_CLIN,
-    "M1_Clin_APOE": ADNI_M1_APOE,
-    "M2_Clin_APOE_FS7": ADNI_M1_APOE + ADNI_FS7_COLS,
-    "M3_Clin_APOE_FSHist": ADNI_M1_APOE + ADNI_FSH_COLS,
-    "M4_Clin_APOE_FS7_AmyPET": ADNI_M1_APOE + ADNI_FS7_COLS + ADNI_AMY_COLS,
-    "M5_Clin_APOE_FS7_CSF": ADNI_M1_APOE + ADNI_FS7_COLS + ADNI_CSF_COLS,
-    "M6_Clin_APOE_FS7_TauPET": ADNI_M1_APOE + ADNI_FS7_COLS + ADNI_TAU_COLS,
-    "M7_Clin_APOE_FS7_Plasma": ADNI_M1_APOE + ADNI_FS7_COLS + ADNI_PLASMA_COLS,
+    "M2_Clin_FS7": ADNI_M0_CLIN + ADNI_FS7_COLS,
+    "M3_Clin_FSHist": ADNI_M0_CLIN + ADNI_FSH_COLS,
+    "M4_Clin_FS7_AmyPET": ADNI_M0_CLIN + ADNI_FS7_COLS + ADNI_AMY_COLS,
+    "M5_Clin_FS7_CSF": ADNI_M0_CLIN + ADNI_FS7_COLS + ADNI_CSF_COLS,
+    "M6_Clin_FS7_TauPET": ADNI_M0_CLIN + ADNI_FS7_COLS + ADNI_TAU_COLS,
+    "M7_Clin_FS7_Plasma": ADNI_M0_CLIN + ADNI_FS7_COLS + ADNI_PLASMA_COLS,
 }
 
 NACC_STABLE_CORE = [
-    "age", "sex_male", "educ", "apoe4_count", "cdrsb", "faq", "gds", "traila", "trailb", "animals", "veg"
+    "age", "sex_male", "educ", "cdrsb", "faq", "gds", "traila", "trailb", "animals", "veg"
 ]
 NACC_FEATURE_SETS = {
     "NACC_F0_Stable_Core": NACC_STABLE_CORE,
@@ -79,15 +77,6 @@ def _clean_range(s: pd.Series, lo: float, hi: float) -> pd.Series:
     return v.where((v >= lo) & (v <= hi), np.nan)
 
 
-def _parse_apoe4(s: pd.Series) -> pd.Series:
-    def _one(val):
-        if pd.isna(val):
-            return np.nan
-        t = str(val).strip()
-        return np.nan if t in ("", "nan", "None") else float(t.count("4"))
-    return s.map(_one)
-
-
 def _deterministic_holdout(ids: pd.Series, strata: pd.Series, seed_tag: str, frac: float = 0.30) -> np.ndarray:
     df = pd.DataFrame({"id": ids.astype(str).values, "s": strata.astype(str).values})
     df["_h"] = [hashlib.sha256(f"{seed_tag}|{x}".encode("utf-8")).hexdigest() for x in df["id"]]
@@ -108,6 +97,14 @@ def _load_fs(csv_path: str, base_bl: pd.DataFrame, prefix: str) -> pd.DataFrame:
     ]
     path = Path(csv_path)
     fs = read_adni_measurements(path.parent, path.name, "EXAMDATE", cols[2:])
+    if path.name.upper() == "UCSFFSX51.CSV":
+        go_screening = (
+            fs["ORIGPROT"].eq("ADNIGO")
+            & fs["COLPROT"].eq("ADNIGO")
+            & fs["VISCODE"].str.strip().str.casefold().eq("nv")
+            & fs["VISCODE2"].str.strip().str.casefold().eq("scmri")
+        )
+        fs.loc[go_screening, "VISCODE"] = "scmri"
     fs = prebaseline_rows(fs, base_bl)
 
     icv = _clean_range(fs["ST10CV"], 5e5, 3e6)
@@ -129,9 +126,27 @@ def _load_fs(csv_path: str, base_bl: pd.DataFrame, prefix: str) -> pd.DataFrame:
     return select_feature_row(fs, out_cols)
 
 
-def _nearest_bl_table(csv_path: str, base_bl: pd.DataFrame, dcol: str, col_map: Dict[str, Tuple[str, float, float]], max_days: int = 180) -> pd.DataFrame:
+def _nearest_bl_table(
+    csv_path: str,
+    base_bl: pd.DataFrame,
+    dcol: str,
+    col_map: Dict[str, Tuple[str, float, float]],
+    max_days: int = 180,
+    tracer_filter: Optional[str] = None,
+    exclude_qc_flags: Tuple[int, ...] = (),
+) -> pd.DataFrame:
     path = Path(csv_path)
-    df = read_adni_measurements(path.parent, path.name, dcol, list(col_map))
+    extra_cols: List[str] = []
+    if tracer_filter is not None:
+        extra_cols.append("TRACER")
+    if exclude_qc_flags:
+        extra_cols.append("qc_flag")
+    df = read_adni_measurements(path.parent, path.name, dcol, list(col_map) + extra_cols)
+    if tracer_filter is not None:
+        df = df.loc[df["TRACER"].astype(str).str.strip().str.upper().eq(tracer_filter.upper())].copy()
+    if exclude_qc_flags:
+        qc = pd.to_numeric(df["qc_flag"], errors="coerce")
+        df = df.loc[~qc.isin(exclude_qc_flags)].copy()
     df = prebaseline_rows(df, base_bl, max_days=max_days)
     out_cols = []
     for raw_c, (new_c, lo, hi) in col_map.items():
@@ -145,9 +160,9 @@ def build_adni_tasks(
 ) -> Tuple[List[TaskBundle], Dict]:
     """Build fixed-horizon ADNI tasks from the diagnosis-record availability time zero."""
     v26 = os.path.join(adni_extract_dir, "v2026_10", "csv")
-    enrollment, dx, registry = load_adni_index(adni_raw_dir, v26)
+    enrollment, dx, _ = load_adni_index(adni_raw_dir, v26)
     base = enrollment.loc[enrollment["bl_dt"].notna()].copy().set_index("RID")
-    add_demographics(base, v26, registry, _parse_apoe4)
+    add_demographics(base, v26)
 
     specs = [
         ("CDRSB", "cdrsb", 0.0, 18.0),
@@ -181,11 +196,14 @@ def build_adni_tasks(
     # Molecular modalities (baseline <= 180d)
     amy_df = _nearest_bl_table(
         os.path.join(v26, "UCBERKELEY_AMY_6MM.csv"), base[["RID", "ORIGPROT", "bl_dt"]], "SCANDATE",
-        {"CENTILOIDS": ("amy_centiloids", -100.0, 300.0), "SUMMARY_SUVR": ("amy_suvr", 0.5, 4.0)},
+        {"CENTILOIDS": ("amy_centiloids", -100.0, 300.0)},
+        exclude_qc_flags=(0, -2),
     )
     tau_df = _nearest_bl_table(
         os.path.join(v26, "UCBERKELEY_TAU_6MM.csv"), base[["RID", "ORIGPROT", "bl_dt"]], "SCANDATE",
         {"META_TEMPORAL_SUVR": ("tau_meta_suvr", 0.5, 5.0), "CTX_ENTORHINAL_SUVR": ("tau_ent_suvr", 0.5, 5.0)},
+        tracer_filter="FTP",
+        exclude_qc_flags=(0, -2),
     )
     csf_df = _nearest_bl_table(
         os.path.join(v26, "UPENNBIOMK_ROCHE_ELECSYS.csv"), base[["RID", "ORIGPROT", "bl_dt"]], "EXAMDATE",
@@ -257,7 +275,7 @@ def build_adni_tasks(
 def build_nacc_tasks(nacc_parquet: str) -> Tuple[List[TaskBundle], Dict]:
     """Build 4 strict window-closed NACC Freeze 75 fixed-horizon tasks with UDS switch & Monsell crosswalk features."""
     cols = [
-        "NACCID", "NACCVNUM", "VISITDATE", "FORMVER", "NACCAGE", "NACCSEX", "EDUC", "NACCNE4S",
+        "NACCID", "NACCVNUM", "VISITDATE", "FORMVER", "NACCAGE", "NACCSEX", "EDUC",
         "NACCUDSD", "CDRSUM", "NACCGDS", "TRAILA", "TRAILB", "ANIMALS", "VEG",
         "NACCMMSE", "NACCMOCA", "MEMUNITS", "CRAFTDRE",
     ] + FAQ_ITEMS_NACC
@@ -283,7 +301,6 @@ def build_nacc_tasks(nacc_parquet: str) -> Tuple[List[TaskBundle], Dict]:
     sex_n = pd.to_numeric(bl["NACCSEX"], errors="coerce")
     bl["sex_male"] = np.where(sex_n == 1, 1.0, np.where(sex_n == 2, 0.0, np.nan))
     bl["educ"] = _clean_range(bl["EDUC"], 0, 36)
-    bl["apoe4_count"] = _clean_range(bl["NACCNE4S"], 0, 2)
     bl["gds"] = _clean_range(bl["NACCGDS"], 0, 15)
     bl["traila"] = _clean_range(bl["TRAILA"], 0, 150)
     bl["trailb"] = _clean_range(bl["TRAILB"], 0, 300)

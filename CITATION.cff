@@ -1,9 +1,9 @@
 cff-version: 1.2.0
 message: "If you use this code, please cite the accompanying manuscript."
 type: software
-title: "Fixed-horizon Alzheimer's disease prediction, multimodal generational shifts and rolling prospective transportability across twenty years of ADNI and NACC"
+title: "Fixed-horizon prediction across enrollment waves and cognitive test versions in ADNI and NACC"
 version: "1.0.0"
-date-released: "2026-11-23"
+date-released: "2026-12-08"
 license: MIT
 repository-code: "https://github.com/yuzhounh/adni-nacc-living-prediction"
 authors:

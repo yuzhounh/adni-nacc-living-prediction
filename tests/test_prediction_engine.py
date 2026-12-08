@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -10,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 import pandas as pd
 
-from build_prediction_cohorts import FAQ_ITEMS_NACC, build_nacc_tasks
+from build_prediction_cohorts import ADNI_AMY_COLS, FAQ_ITEMS_NACC, _nearest_bl_table, build_nacc_tasks
 from prediction_engine import (
     apply_intercept_recalibration,
     apply_monsell_moca_to_mmse,
@@ -114,9 +115,40 @@ def test_nacc_prediction_separates_first_visit_from_two_year_outcome():
     assert by_task["NACC_T1_mci_dem_24m"].loc["missing", "y"] == 1.0
 
 
+def test_pet_tracer_and_qc_filtering():
+    assert ADNI_AMY_COLS == ["amy_centiloids"]
+    base_bl = pd.DataFrame({
+        "RID": [1, 2, 3, 4],
+        "ORIGPROT": ["ADNI3", "ADNI4", "ADNI4", "ADNI4"],
+        "bl_dt": pd.to_datetime(["2022-06-01", "2024-06-01", "2024-06-01", "2024-06-01"]),
+    })
+    tau_rows = pd.DataFrame({
+        "RID": [1, 2, 3, 4],
+        "ORIGPROT": ["ADNI3", "ADNI4", "ADNI4", "ADNI4"],
+        "COLPROT": ["ADNI3", "ADNI4", "ADNI4", "ADNI4"],
+        "VISCODE": ["bl", "4_bl", "4_bl", "4_bl"],
+        "SCANDATE": ["2022-05-15", "2024-05-15", "2024-05-15", "2024-05-15"],
+        "TRACER": ["FTP", "PI2620", "FTP", "FTP"],
+        "qc_flag": [2, 2, 0, -1],
+        "META_TEMPORAL_SUVR": [1.35, 2.10, 1.80, 1.45],
+        "CTX_ENTORHINAL_SUVR": [1.25, 1.90, 1.60, 1.30],
+    })
+    with tempfile.TemporaryDirectory() as tmpdir:
+        csv_path = Path(tmpdir) / "UCBERKELEY_TAU_6MM.csv"
+        tau_rows.to_csv(csv_path, index=False)
+        sel = _nearest_bl_table(
+            str(csv_path), base_bl, "SCANDATE",
+            {"META_TEMPORAL_SUVR": ("tau_meta_suvr", 0.5, 5.0), "CTX_ENTORHINAL_SUVR": ("tau_ent_suvr", 0.5, 5.0)},
+            tracer_filter="FTP",
+            exclude_qc_flags=(0, -2),
+        )
+    assert sorted(sel["RID"].astype(int).tolist()) == [1, 4]
+
+
 def run_all() -> None:
     tests = [
         test_nacc_prediction_separates_first_visit_from_two_year_outcome,
+        test_pet_tracer_and_qc_filtering,
         test_binary_linear_and_hgb_with_missing_and_recalibration,
         test_continuous_linear_and_hgb_recalibration,
         test_monsell_lookup,

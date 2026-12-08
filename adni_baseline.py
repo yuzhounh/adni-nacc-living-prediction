@@ -172,7 +172,7 @@ def add_scales(base, candidates, specs, *, fill=False):
             base[f"_date_{name}"] = dates
 
 
-def add_demographics(base, directory, registry, parse_apoe):
+def add_demographics(base, directory):
     # For the core ADNI phases, ADSL age refers to the first screening date in DM.
     screening = _read(directory, "DM.csv", ["SUBJID", "ORIGPROT", "SESTDTC"])
     screening["RID"] = pd.to_numeric(screening["SUBJID"], errors="coerce").astype("Int64")
@@ -189,17 +189,6 @@ def add_demographics(base, directory, registry, parse_apoe):
 
     education = read_adni_measurements(directory, "PTDEMOG.csv", "VISDATE", ["PTEDUCAT"])
     add_scales(base, prebaseline_rows(education, base), [("PTEDUCAT", "educ", 0.0, 30.0)])
-
-    # APOERES dates are verifiable only through an identifiable registry visit.
-    apoe = _read(directory, "APOERES.csv", ["RID", "ORIGPROT", "COLPROT", "VISCODE", "GENOTYPE"])
-    apoe["RID"] = pd.to_numeric(apoe["RID"], errors="coerce").astype("Int64")
-    apoe["VISCODE"] = _labels(apoe["VISCODE"])
-    keys = ["RID", "ORIGPROT", "COLPROT", "VISCODE"]
-    dates = registry[keys + ["visit_dt"]].dropna(subset=keys + ["visit_dt"]).drop_duplicates()
-    dates = dates.loc[~dates.duplicated(keys, keep=False)]
-    apoe = apoe.dropna(subset=keys).merge(dates, on=keys, how="inner")
-    apoe = apoe.assign(APOE_COUNT=parse_apoe(apoe["GENOTYPE"]), VISCODE2=pd.NA, VISIT=pd.NA, ABLFL=pd.NA)
-    add_scales(base, prebaseline_rows(apoe, base), [("APOE_COUNT", "apoe4_count", 0.0, 2.0)])
 
 
 def select_feature_row(rows, fields):
